@@ -1,14 +1,15 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: DBI
-Upstream-Contact: Tim Bunce <Tim.Bunce@pobox.com>
+Upstream-Contact: H.Merijn Brand <cpan@tux.freedom.nl>
 Source: https://metacpan.org/release/DBI
 
 Files: *
-Copyright: 1994-2015, Tim Bunce <Tim.Bunce@pobox.com>
+Copyright: 1994-2026, Tim Bunce <Tim.Bunce@pobox.com>
+ 2024-2026, DBI Team
 License: Artistic or GPL-1+
 
 Files: Driver.xst
-Copyright: 1997-2002, Tim Bunce <Tim.Bunce@pobox.com>
+Copyright: 1997-2024, Tim Bunce <Tim.Bunce@pobox.com>
  2002, Jonathan Leffler <j.leffler@acm.org>
 License: Artistic or GPL-1+
 
@@ -71,15 +72,15 @@ Files: lib/DBI/DBD/SqlEngine.pm
 Copyright:
  1998, Jochen Wiedmann
  2004, Jeff Zucker
- 2009-2013, H.Merijn Brand
- 2009-2013, Jens Rehsack
+ 2009-2020, H.Merijn Brand
+ 2009-2020, Jens Rehsack
 License: Artistic or GPL-1+
 
 Files: lib/DBD/File.pm
  lib/DBD/File/*
 Copyright:
- 2009-2013, H.Merijn Brand
- 2009-2013, Jens Rehsack
+ 2009-2020, H.Merijn Brand
+ 2009-2020, Jens Rehsack
  2004-2009, Jeff Zucker
  1998-2004, Jochen Wiedmann
 License: Artistic or GPL-1+
@@ -99,6 +100,12 @@ Copyright: 2010-2013, H.Merijn Brand
  2010-2013, Jens Rehsack
 License: Artistic or GPL-1+
 
+Files: ex/unicode_test.pl
+Copyright: Martin J. Evans
+License: Artistic or GPL-1+
+Comment: The file is from DBD::ODBC / libdbd-odbc-perl,
+ so take the license terms from there.
+
 Files: debian/*
 Copyright:
  1997-1999, Martin Schulze <joey@finlandia.infodrom.north.de>
@@ -107,7 +114,7 @@ Copyright:
  1999-2007, Christian Hammers <ch@debian.org>
  2002, Dirk Eddelbuettel <edd@debian.org>
  2007-2017, Damyan Ivanov <dmn@debian.org>
- 2008-2020, gregor herrmann <gregoa@debian.org>
+ 2008-2026, gregor herrmann <gregoa@debian.org>
  2008, Niko Tyni <ntyni@debian.org>
  2009, Ryan Niebur <ryan@debian.org>
  2010, Ansgar Burchardt <ansgar@debian.org>

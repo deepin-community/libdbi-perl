@@ -2,7 +2,8 @@
  *
  * $Id$
  *
- * Copyright (c) 1994-2012  Tim Bunce  Ireland.
+ * Copyright (c) 2024-2026  DBI Team
+ * Copyright (c) 1994-2024  Tim Bunce  Ireland.
  *
  * See COPYRIGHT section in DBI.pm for usage and distribution rights.
  */
@@ -29,42 +30,25 @@ static int use_xsbypass = 1; /* set in dbi_bootinit() */
 
 #define DBI_MAGIC '~'
 
-/* HvMROMETA introduced in 5.9.5, but mro_meta_init not exported in 5.10.0 */
-#if (PERL_VERSION < 10)
-#  define MY_cache_gen(stash) 0
-#else
-#  if ((PERL_VERSION == 10) && (PERL_SUBVERSION == 0))
-#    define MY_cache_gen(stash) \
-        (HvAUX(stash)->xhv_mro_meta \
-        ? HvAUX(stash)->xhv_mro_meta->cache_gen \
-        : 0)
-#  else
-#    define MY_cache_gen(stash) HvMROMETA(stash)->cache_gen
-#  endif
-#endif
+#define MY_cache_gen(stash) HvMROMETA(stash)->cache_gen
 
 /* If the tests fail with errors about 'setlinebuf' then try    */
 /* deleting the lines in the block below except the setvbuf one */
 #ifndef PerlIO_setlinebuf
-#ifdef HAS_SETLINEBUF
-#define PerlIO_setlinebuf(f)        setlinebuf(f)
-#else
-#ifndef USE_PERLIO
-#define PerlIO_setlinebuf(f)        setvbuf(f, Nullch, _IOLBF, 0)
-#endif
-#endif
-#endif
-
-#if (PERL_VERSION < 8) || ((PERL_VERSION == 8) && (PERL_SUBVERSION == 0))
-#define DBI_save_hv_fetch_ent
+# ifdef HAS_SETLINEBUF
+#  define PerlIO_setlinebuf(f)        setlinebuf(f)
+# else
+#  ifndef USE_PERLIO
+#   define PerlIO_setlinebuf(f)        setvbuf(f, Nullch, _IOLBF, 0)
+#  endif
+# endif
 #endif
 
-/* prior to 5.8.9: when a CV is duped, the mg dup method is called,
- * then *afterwards*, any_ptr is copied from the old CV to the new CV.
- * This wipes out anything which the dup method did to any_ptr.
- * This needs working around */
-#if defined(USE_ITHREADS) && (PERL_VERSION == 8) && (PERL_SUBVERSION < 9)
-#  define BROKEN_DUP_ANY_PTR
+#if (PERL_REVISION == 5)
+# if (PERL_VERSION < 8) || ((PERL_VERSION == 8) && (PERL_SUBVERSION == 0))
+#  define DBI_save_hv_fetch_ent
+# endif
+
 #endif
 
 /* types of method name */
@@ -99,7 +83,7 @@ static I32      dbi_hash _((const char *string, long i));
 static void     dbih_dumphandle _((pTHX_ SV *h, const char *msg, int level));
 static int      dbih_dumpcom _((pTHX_ imp_xxh_t *imp_xxh, const char *msg, int level));
 static int      dbi_ima_free(pTHX_ SV* sv, MAGIC* mg);
-#if defined(USE_ITHREADS) && !defined(BROKEN_DUP_ANY_PTR)
+#if defined(USE_ITHREADS)
 static int      dbi_ima_dup(pTHX_ MAGIC* mg, CLONE_PARAMS *param);
 #endif
 char *neatsvpv _((SV *sv, STRLEN maxlen));
@@ -166,9 +150,6 @@ typedef struct dbi_ima_st {
     HV *stash;          /* the stash we found the GV in */
     GV *gv;             /* the GV containing the inner sub */
     U32 generation;     /* cache invalidation */
-#ifdef BROKEN_DUP_ANY_PTR
-    PerlInterpreter *my_perl; /* who owns this struct */
-#endif
 
 } dbi_ima_t;
 
@@ -195,7 +176,7 @@ typedef struct dbi_ima_st {
     (SvOK(state)        /* SQLSTATE is implemented by driver   */        \
         ? (strEQ(SvPV_nolen(state),"00000") ? &PL_sv_no : sv_mortalcopy(state))\
         : (SvTRUE(DBIc_ERR(imp_xxh))                                     \
-            ? sv_2mortal(newSVpv("S1000",5)) /* General error   */       \
+            ? sv_2mortal(newSVpvs("S1000")) /* General error    */       \
             : &PL_sv_no)                /* Success ("00000")    */       \
     )
 
@@ -231,30 +212,28 @@ static char *dbi_build_opt = "-nothread";
 
 static MGVTBL dbi_ima_vtbl = { 0, 0, 0, 0, dbi_ima_free,
                                     0,
-#if defined(USE_ITHREADS) && !defined(BROKEN_DUP_ANY_PTR)
+#if defined(USE_ITHREADS)
                                     dbi_ima_dup
 #else
                                     0
 #endif
-#if (PERL_VERSION > 8) || ((PERL_VERSION == 8) && (PERL_SUBVERSION >= 9))
+#if (PERL_REVISION == 5)
+# if (PERL_VERSION > 8) || ((PERL_VERSION == 8) && (PERL_SUBVERSION >= 9))
                                     , 0
+# endif
 #endif
                                     };
 
-static int dbi_ima_free(pTHX_ SV* sv, MAGIC* mg)
+static int dbi_ima_free(pTHX_ SV* sv, PERL_UNUSED_DECL MAGIC* mg)
 {
     dbi_ima_t *ima = (dbi_ima_t *)(CvXSUBANY((CV*)sv).any_ptr);
-#ifdef BROKEN_DUP_ANY_PTR
-    if (ima->my_perl != my_perl)
-        return 0;
-#endif
     SvREFCNT_dec(ima->stash);
     SvREFCNT_dec(ima->gv);
     Safefree(ima);
     return 0;
 }
 
-#if defined(USE_ITHREADS) && !defined(BROKEN_DUP_ANY_PTR)
+#if defined(USE_ITHREADS)
 static int dbi_ima_dup(pTHX_ MAGIC* mg, CLONE_PARAMS *param)
 {
     dbi_ima_t *ima, *nima;
@@ -418,7 +397,7 @@ _join_hash_sorted(HV *hash, char *kv_sep, STRLEN kv_sep_len, char *pair_sep, STR
 
         keys = _sort_hash_keys(hash, num_sort, &total_len);
         if (!keys)
-            return newSVpv("", 0);
+            return newSVpvs("");
 
         if (!kv_sep_len)
             kv_sep_len = strlen(kv_sep);
@@ -439,7 +418,7 @@ _join_hash_sorted(HV *hash, char *kv_sep, STRLEN kv_sep_len, char *pair_sep, STR
 
             if (!hash_svp) {    /* should never happen */
                 warn("No hash entry with key '%s'", keys[i]);
-                sv_catpvn(return_sv, "???", 3);
+                sv_catpvs(return_sv, "???");
                 continue;
             }
 
@@ -450,11 +429,11 @@ _join_hash_sorted(HV *hash, char *kv_sep, STRLEN kv_sep_len, char *pair_sep, STR
                 if (SvOK(*hash_svp)) {
                      STRLEN hv_val_len;
                      char *hv_val = SvPV(*hash_svp, hv_val_len);
-                     sv_catpvn(return_sv, "'", 1);
+                     sv_catpvs(return_sv, "'");
                      sv_catpvn(return_sv, hv_val, hv_val_len);
-                     sv_catpvn(return_sv, "'", 1);
+                     sv_catpvs(return_sv, "'");
                 }
-                else sv_catpvn(return_sv, "undef", 5);
+                else sv_catpvs(return_sv, "undef");
             }
 
             if (i < hv_len-1)
@@ -605,14 +584,14 @@ neatsvpv(SV *sv, STRLEN maxlen) /* return a tidy ascii value, for debugging only
     if (SvMAGICAL(sv)) {
         if (DBIS_TRACE_LEVEL >= 5) {    /* add magic details to help debugging  */
             MAGIC* mg;
-            infosv = sv_2mortal(newSVpv(" (magic-",0));
-            if (SvSMAGICAL(sv)) sv_catpvn(infosv,"s",1);
-            if (SvGMAGICAL(sv)) sv_catpvn(infosv,"g",1);
-            if (SvRMAGICAL(sv)) sv_catpvn(infosv,"r",1);
-            sv_catpvn(infosv,":",1);
+            infosv = sv_2mortal(newSVpvs(" (magic-"));
+            if (SvSMAGICAL(sv)) sv_catpvs(infosv, "s");
+            if (SvGMAGICAL(sv)) sv_catpvs(infosv, "g");
+            if (SvRMAGICAL(sv)) sv_catpvs(infosv, "r");
+            sv_catpvs(infosv, ":");
             for (mg = SvMAGIC(sv); mg; mg = mg->mg_moremagic)
                 sv_catpvn(infosv, &mg->mg_type, 1);
-            sv_catpvn(infosv, ")", 1);
+            sv_catpvs(infosv, ")");
         }
         if (SvGMAGICAL(sv) && !PL_dirty)
             mg_get(sv);         /* trigger magic to FETCH the value     */
@@ -682,7 +661,7 @@ neatsvpv(SV *sv, STRLEN maxlen) /* return a tidy ascii value, for debugging only
         SvGROW(nsv, (1+maxlen+1+1));
         sv_setpvn(nsv, quote, 1);
         sv_catpvn(nsv, v, maxlen-3);    /* account for three dots */
-        sv_catpvn(nsv, "...", 3);
+        sv_catpvs(nsv, "...");
     } else {
         SvGROW(nsv, (1+len+1+1));
         sv_setpvn(nsv, quote, 1);
@@ -711,9 +690,9 @@ copy_statement_to_parent(pTHX_ SV *h, imp_xxh_t *imp_xxh)
         return;
     parent = DBIc_PARENT_H(imp_xxh);
     if (parent && SvROK(parent)) {
-        SV *tmp_sv = *hv_fetch((HV*)SvRV(h), "Statement", 9, 1);
+        SV *tmp_sv = *hv_fetchs((HV*)SvRV(h), "Statement", 1);
         if (SvOK(tmp_sv))
-            (void)hv_store((HV*)SvRV(parent), "Statement", 9, SvREFCNT_inc(tmp_sv), 0);
+            (void)hv_stores((HV*)SvRV(parent), "Statement", SvREFCNT_inc(tmp_sv));
     }
 }
 
@@ -747,7 +726,7 @@ set_err_sv(SV *h, imp_xxh_t *imp_xxh, SV *err, SV *errstr, SV *state, SV *method
     int err_changed = 0;
 
     if (    DBIc_has(imp_xxh, DBIcf_HandleSetErr)
-        && (hook_svp = hv_fetch((HV*)SvRV(h),"HandleSetErr",12,0))
+        && (hook_svp = hv_fetchs((HV*)SvRV(h),"HandleSetErr",0))
         &&  hook_svp
         &&  ((void)(SvGMAGICAL(*hook_svp) && mg_get(*hook_svp)), SvOK(*hook_svp))
     ) {
@@ -764,7 +743,7 @@ set_err_sv(SV *h, imp_xxh_t *imp_xxh, SV *err, SV *errstr, SV *state, SV *method
                 neatsvpv(method,0)
             );
         PUSHMARK(SP);
-        XPUSHs(sv_2mortal(newRV_inc((SV*)DBIc_MY_H(imp_xxh))));
+        mXPUSHs(newRV_inc((SV*)DBIc_MY_H(imp_xxh)));
         XPUSHs(err);
         XPUSHs(errstr);
         XPUSHs(state);
@@ -806,7 +785,7 @@ set_err_sv(SV *h, imp_xxh_t *imp_xxh, SV *err, SV *errstr, SV *state, SV *method
         if (SvTRUE(h_state) && SvTRUE(state) && strNE(SvPV_nolen(h_state), SvPV_nolen(state)))
             sv_catpvf(h_errstr, " [state was %s now %s]", SvPV_nolen(h_state), SvPV_nolen(state));
         if (strNE(SvPV_nolen(h_errstr), SvPV_nolen(errstr))) {
-            sv_catpvn(h_errstr, "\n", 1);
+            sv_catpvs(h_errstr, "\n");
             sv_catsv(h_errstr, errstr);
         }
     }
@@ -1100,7 +1079,8 @@ dbih_inner(pTHX_ SV *orv, const char *what)
     if (!SvMAGICAL(ohv)) {
         if (!what)
             return NULL;
-        sv_dump(orv);
+        if (!hv_fetchs((HV*)ohv,"_NO_DESTRUCT_WARN",0))
+            sv_dump(orv);
         croak("%s handle %s is not a DBI handle (has no magic)",
                 what, neatsvpv(orv,0));
     }
@@ -1429,7 +1409,7 @@ dbih_setup_handle(pTHX_ SV *orv, char *imp_class, SV *parent, SV *imp_datasv)
     if ( (imp_mem_stash = gv_stashsv(imp_mem_name, FALSE)) == NULL)
         croak(errmsg, neatsvpv(orv,0), SvPVbyte_nolen(imp_mem_name), "unknown _mem package");
 
-    if ((svp = hv_fetch((HV*)SvRV(h), "dbi_imp_data", 12, 0))) {
+    if ((svp = hv_fetchs((HV*)SvRV(h), "dbi_imp_data", 0))) {
         dbi_imp_data = *svp;
         if (SvGMAGICAL(dbi_imp_data))  /* call FETCH via magic */
             mg_get(dbi_imp_data);
@@ -1470,13 +1450,13 @@ dbih_setup_handle(pTHX_ SV *orv, char *imp_class, SV *parent, SV *imp_datasv)
 
             /* setup Callbacks from parents' ChildCallbacks */
             if (DBIc_has(parent_imp, DBIcf_Callbacks)
-            && (tmp_svp = hv_fetch((HV*)SvRV(parent), "Callbacks", 9, 0))
+            && (tmp_svp = hv_fetchs((HV*)SvRV(parent), "Callbacks", 0))
             && SvROK(*tmp_svp) && SvTYPE(SvRV(*tmp_svp)) == SVt_PVHV
-            && (tmp_svp = hv_fetch((HV*)SvRV(*tmp_svp), "ChildCallbacks", 14, 0))
+            && (tmp_svp = hv_fetchs((HV*)SvRV(*tmp_svp), "ChildCallbacks", 0))
             && SvROK(*tmp_svp) && SvTYPE(SvRV(*tmp_svp)) == SVt_PVHV
             ) {
                 /* XXX mirrors behaviour of dbih_set_attr_k() of Callbacks */
-                (void)hv_store((HV*)SvRV(h), "Callbacks", 9, newRV_inc(SvRV(*tmp_svp)), 0);
+                (void)hv_stores((HV*)SvRV(h), "Callbacks", newRV_inc(SvRV(*tmp_svp)));
                 DBIc_set(imp, DBIcf_Callbacks, 1);
             }
 
@@ -1485,7 +1465,7 @@ dbih_setup_handle(pTHX_ SV *orv, char *imp_class, SV *parent, SV *imp_datasv)
             if (1) {
                 AV *av;
                 /* add weakref to new (outer) handle into parents ChildHandles array */
-                tmp_svp = hv_fetch((HV*)SvRV(parent), "ChildHandles", 12, 1);
+                tmp_svp = hv_fetchs((HV*)SvRV(parent), "ChildHandles", 1);
                 if (!SvROK(*tmp_svp)) {
                     SV *ChildHandles_rvav = newRV_noinc((SV*)newAV());
                     sv_setsv(*tmp_svp, ChildHandles_rvav);
@@ -1514,16 +1494,16 @@ dbih_setup_handle(pTHX_ SV *orv, char *imp_class, SV *parent, SV *imp_datasv)
         switch (DBIc_TYPE(imp)) {
         case DBIt_DB:
             /* cache _inner_ handle, but also see quick_FETCH */
-            (void)hv_store((HV*)SvRV(h), "Driver", 6, newRV_inc(SvRV(parent)), 0);
-            (void)hv_fetch((HV*)SvRV(h), "Statement", 9, 1); /* store writable undef */
+            (void)hv_stores((HV*)SvRV(h), "Driver", newRV_inc(SvRV(parent)));
+            (void)hv_fetchs((HV*)SvRV(h), "Statement", 1); /* store writable undef */
             break;
         case DBIt_ST:
             DBIc_NUM_FIELDS((imp_sth_t*)imp) = -1;
             /* cache _inner_ handle, but also see quick_FETCH */
-            (void)hv_store((HV*)SvRV(h), "Database", 8, newRV_inc(SvRV(parent)), 0);
+            (void)hv_stores((HV*)SvRV(h), "Database", newRV_inc(SvRV(parent)));
             /* copy (alias) Statement from the sth up into the dbh      */
-            tmp_svp = hv_fetch((HV*)SvRV(h), "Statement", 9, 1);
-            (void)hv_store((HV*)SvRV(parent), "Statement", 9, SvREFCNT_inc(*tmp_svp), 0);
+            tmp_svp = hv_fetchs((HV*)SvRV(h), "Statement", 1);
+            (void)hv_stores((HV*)SvRV(parent), "Statement", SvREFCNT_inc(*tmp_svp));
             break;
         }
     }
@@ -1578,7 +1558,7 @@ static int
 dbih_dumpcom(pTHX_ imp_xxh_t *imp_xxh, const char *msg, int level)
 {
     dMY_CXT;
-    SV *flags = sv_2mortal(newSVpv("",0));
+    SV *flags = sv_2mortal(newSVpvs(""));
     SV *inner;
     static const char pad[] = "      ";
     if (!msg)
@@ -1630,7 +1610,7 @@ dbih_dumpcom(pTHX_ imp_xxh_t *imp_xxh, const char *msg, int level)
     if (!inner || !SvROK(inner))
         return 1;
     if (DBIc_TYPE(imp_xxh) <= DBIt_DB) {
-        SV **svp = hv_fetch((HV*)SvRV(inner), "CachedKids", 10, 0);
+        SV **svp = hv_fetchs((HV*)SvRV(inner), "CachedKids", 0);
         if (svp && SvROK(*svp) && SvTYPE(SvRV(*svp)) == SVt_PVHV) {
             HV *hv = (HV*)SvRV(*svp);
             PerlIO_printf(DBILOGFP,"%s CachedKids %d\n", pad, (int)HvKEYS(hv));
@@ -1646,12 +1626,12 @@ dbih_dumpcom(pTHX_ imp_xxh_t *imp_xxh, const char *msg, int level)
         }
     }
     else if (DBIc_TYPE(imp_xxh) == DBIt_DB) {
-        SV **svp = hv_fetch((HV*)SvRV(inner), "Name", 4, 0);
+        SV **svp = hv_fetchs((HV*)SvRV(inner), "Name", 0);
         if (svp && SvOK(*svp))
             PerlIO_printf(DBILOGFP,"%s Name %s\n", pad, neatsvpv(*svp,0));
     }
     else if (DBIc_TYPE(imp_xxh) == DBIt_ST) {
-        SV **svp = hv_fetch((HV*)SvRV(inner), "Statement", 9, 0);
+        SV **svp = hv_fetchs((HV*)SvRV(inner), "Statement", 0);
         if (svp && SvOK(*svp))
             PerlIO_printf(DBILOGFP,"%s Statement %s\n", pad, neatsvpv(*svp,0));
     }
@@ -1826,7 +1806,7 @@ dbih_get_fbav(imp_sth_t *imp_sth)
                     "0", 0, "Number of row fields inconsistent with NUM_OF_FIELDS (driver bug)", "", "_get_fbav");
             /*
             DBIc_NUM_FIELDS(imp_sth) = i;
-            hv_delete((HV*)SvRV(sth), "NUM_OF_FIELDS", 13, G_DISCARD);
+            hv_deletes((HV*)SvRV(sth), "NUM_OF_FIELDS", G_DISCARD);
             */
         }
         /* don't let SvUTF8 flag persist from one row to the next   */
@@ -1940,11 +1920,13 @@ quote_type(int sql_type, int p, int s, int *t, void *v)
  */
 
 int
-sql_type_cast_svpv(pTHX_ SV *sv, int sql_type, U32 flags, void *v)
+sql_type_cast_svpv(pTHX_ SV *sv, int sql_type, U32 flags, PERL_UNUSED_DECL void *v)
 {
     int cast_ok = 0;
     int grok_flags;
     UV uv;
+    STRLEN len;
+    char *p;
 
     /* do nothing for undef (NULL) or non-string values */
     if (!sv || !SvOK(sv))
@@ -1977,8 +1959,9 @@ sql_type_cast_svpv(pTHX_ SV *sv, int sql_type, U32 flags, void *v)
     /* else no error and sv is untouched */
     case SQL_NUMERIC:
         /* based on the code in perl's toke.c */
+        p = SvPV(sv, len); /* force stringify, handle magic */
         uv = 0;
-        grok_flags = grok_number(SvPVX(sv), SvCUR(sv), &uv);
+        grok_flags = grok_number(p, len, &uv);
         cast_ok = 1;
         if (grok_flags == IS_NUMBER_IN_UV) { /* +ve int */
             if (uv <= IV_MAX)   /* prefer IV over UV */
@@ -2143,14 +2126,14 @@ dbih_set_attr_k(SV *h, SV *keysv, int dbikey, SV *valuesv)
             dSP;
             I32 returns;
             TAINT_NOT; /* the require is presumed innocent till proven guilty */
-            perl_require_pv("DBI/Profile.pm");
+            require_pv("DBI/Profile.pm");
             if (SvTRUE(ERRSV)) {
                 warn("Can't load %s: %s", profile_class, SvPV_nolen(ERRSV));
                 valuesv = &PL_sv_undef;
             }
             else {
                 PUSHMARK(SP);
-                XPUSHs(sv_2mortal(newSVpv(profile_class,0)));
+                mXPUSHs(newSVpv(profile_class, 0));
                 XPUSHs(valuesv);
                 PUTBACK;
                 returns = call_method("_auto_new", G_SCALAR);
@@ -2165,7 +2148,7 @@ dbih_set_attr_k(SV *h, SV *keysv, int dbikey, SV *valuesv)
         if (on && !sv_isobject(valuesv)) {
             /* not blessed already - so default to DBI::Profile */
             HV *stash;
-            perl_require_pv(profile_class);
+            require_pv(profile_class);
             stash = gv_stashpv(profile_class, GV_ADDWARN);
             sv_bless(valuesv, stash);
         }
@@ -2344,7 +2327,7 @@ dbih_get_attr_k(SV *h, SV *keysv, int dbikey)
                 valuesv = &PL_sv_undef;
 
                 /* fetch from tied outer handle to trigger FETCH magic */
-                svp = hv_fetch((HV*)DBIc_MY_H(imp_sth), "NAME",4, FALSE);
+                svp = hv_fetchs((HV*)DBIc_MY_H(imp_sth), "NAME", FALSE);
                 sv = (svp) ? *svp : &PL_sv_undef;
                 if (SvGMAGICAL(sv))     /* call FETCH via magic */
                     mg_get(sv);
@@ -2370,10 +2353,10 @@ dbih_get_attr_k(SV *h, SV *keysv, int dbikey)
                         i = AvFILL(name_av)+1; /* limit for safe iteration over array */
                     }
 
-		    if (DBIc_TRACE_LEVEL(imp_sth) >= 10 || (num_fields_mismatch && DBIc_WARN(imp_xxh))) {
-			PerlIO_printf(DBIc_LOGPIO(imp_sth),"       FETCH $h->{%s} from $h->{NAME} with $h->{NUM_OF_FIELDS} = %d"
-			                       " and %ld entries in $h->{NAME}%s\n",
-				neatsvpv(keysv,0), DBIc_NUM_FIELDS(imp_sth), AvFILL(name_av)+1,
+                    if (DBIc_TRACE_LEVEL(imp_sth) >= 10 || (num_fields_mismatch && DBIc_WARN(imp_xxh))) {
+                        PerlIO_printf(DBIc_LOGPIO(imp_sth),"       FETCH $h->{%s} from $h->{NAME} with $h->{NUM_OF_FIELDS} = %d"
+                                               " and %ld entries in $h->{NAME}%s\n",
+                                neatsvpv(keysv,0), DBIc_NUM_FIELDS(imp_sth), AvFILL(name_av)+1,
                                 (num_fields_mismatch) ? " (possible bug in driver)" : "");
                     }
 
@@ -2701,7 +2684,8 @@ dbi_caller_cop()
         if (cxix < 0) {
             break;
         }
-        if (PL_DBsub && cxix >= 0 && ccstack[cxix].blk_sub.cv == GvCV(PL_DBsub))
+        /* skip the automatic calls to &DB::sub, as perl's pp_caller does */
+        if (PL_DBsub && GvCV(PL_DBsub) && cxix >= 0 && ccstack[cxix].blk_sub.cv == GvCV(PL_DBsub))
             continue;
         cx = &ccstack[cxix];
         stashname = CopSTASHPV(cx->blk_oldcop);
@@ -2744,14 +2728,14 @@ log_where(SV *buf, int append, char *prefix, char *suffix, int show_line, int sh
     dTHX;
     dTHR;
     if (!buf)
-        buf = sv_2mortal(newSVpv("",0));
+        buf = sv_2mortal(newSVpvs(""));
     else if (!append)
         sv_setpv(buf,"");
     if (CopLINE(PL_curcop)) {
         COP *cop;
         dbi_caller_string(buf, PL_curcop, prefix, show_line, show_path);
         if (show_caller && (cop = dbi_caller_cop())) {
-            SV *via = sv_2mortal(newSVpv("",0));
+            SV *via = sv_2mortal(newSVpvs(""));
             dbi_caller_string(via, cop, prefix, show_line, show_path);
             sv_catpvf(buf, " via %s", SvPV_nolen(via));
         }
@@ -2768,7 +2752,7 @@ static void
 clear_cached_kids(pTHX_ SV *h, imp_xxh_t *imp_xxh, const char *meth_name, int trace_level)
 {
     if (DBIc_TYPE(imp_xxh) <= DBIt_DB) {
-        SV **svp = hv_fetch((HV*)SvRV(h), "CachedKids", 10, 0);
+        SV **svp = hv_fetchs((HV*)SvRV(h), "CachedKids", 0);
         if (svp && SvROK(*svp) && SvTYPE(SvRV(*svp)) == SVt_PVHV) {
             HV *hv = (HV*)SvRV(*svp);
             if (HvKEYS(hv)) {
@@ -2882,7 +2866,7 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
 
     h_hv = (HV*)SvRV(dbih_inner(aTHX_ h, "dbi_profile"));
 
-    profile = *hv_fetch(h_hv, "Profile", 7, 1);
+    profile = *hv_fetchs(h_hv, "Profile", 1);
     if (profile && SvMAGICAL(profile))
         mg_get(profile); /* FETCH */
     if (!profile || !SvROK(profile)) {
@@ -2899,7 +2883,7 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
     /* statement_sv: undef = use $h->{Statement}, "" (&sv_no) = use empty string */
 
     if (!SvOK(statement_sv)) {
-        SV **psv = hv_fetch(h_hv, "Statement", 9, 0);
+        SV **psv = hv_fetchs(h_hv, "Statement", 0);
         statement_sv = (psv && SvOK(*psv)) ? *psv : &PL_sv_no;
     }
     statement_pv = SvPV_nolen(statement_sv);
@@ -2910,7 +2894,7 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
 
     dest_node = _profile_next_node(profile, "Data");
 
-    tmp = *hv_fetch((HV*)SvRV(profile), "Path", 4, 1);
+    tmp = *hv_fetchs((HV*)SvRV(profile), "Path", 1);
     if (SvROK(tmp) && SvTYPE(SvRV(tmp))==SVt_PVAV) {
         int len;
         av = (AV*)SvRV(tmp);
@@ -2930,11 +2914,11 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
                 EXTEND(SP, 4);
                 PUSHMARK(SP);
                 PUSHs(h);   /* push inner handle, then others params */
-                PUSHs( sv_2mortal(newSVpv(method_pv,0)));
+                mPUSHs(newSVpv(method_pv, 0));
                 PUTBACK;
                 SAVE_DEFSV; /* local($_) = $statement */
                 DEFSV_set(statement_sv);
-                items = call_sv(code_sv, G_ARRAY);
+                items = call_sv(code_sv, G_LIST);
                 SPAGAIN;
                 SP -= items ;
                 ax = (SP - PL_stack_base) + 1 ;
@@ -2975,12 +2959,8 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
                         else if (isGV(method)) {
                             /* just using SvPV_nolen(method) sometimes causes an error: */
                             /* "Can't coerce GLOB to string" so we use gv_efullname()   */
-                            SV *tmpsv = sv_2mortal(newSVpv("",0));
-#if (PERL_VERSION < 6)
-                            gv_efullname(tmpsv, (GV*)method);
-#else
+                            SV *tmpsv = sv_2mortal(newSVpvs(""));
                             gv_efullname4(tmpsv, (GV*)method, "", TRUE);
-#endif
                             p = SvPV_nolen(tmpsv);
                             if (*p == '*') ++p; /* skip past leading '*' glob sigil */
                         }
@@ -3024,7 +3004,13 @@ dbi_profile(SV *h, imp_xxh_t *imp_xxh, SV *statement_sv, SV *method, NV t1, NV t
                         dbh_outer_hv = DBIc_MY_H(imp_dbh);
                         if (SvTYPE(dbh_outer_hv) != SVt_PVHV)
                             return &PL_sv_undef;        /* presumably global destruction - bail */
-                        dbh_inner_hv = (HV*)SvRV(dbih_inner(aTHX_ (SV*)dbh_outer_hv, "profile"));
+                        {   /* dbih_inner() returns the inner handle as an RV, except when it was
+                             * given a raw inner HV (DBIc_MY_H() is set to the inner HV while the
+                             * outer handle is being destroyed): then it returns that HV itself,
+                             * and SvRV() on it would return its bucket array (HvARRAY). */
+                            SV *irv = dbih_inner(aTHX_ (SV*)dbh_outer_hv, "profile");
+                            dbh_inner_hv = (HV*)(SvROK (irv) ? SvRV (irv) : irv);
+                        }
                         if (SvTYPE(dbh_inner_hv) != SVt_PVHV)
                             return &PL_sv_undef;        /* presumably global destruction - bail */
                     }
@@ -3191,7 +3177,7 @@ XS(XS_DBI_dispatch)
     SV **tmp_svp;
     SV **hook_svp = 0;
     MAGIC *mg;
-    int gimme = GIMME;
+    I32 gimme = GIMME_V;
     I32 trace_flags = DBIS->debug;      /* local copy may change during dispatch */
     I32 trace_level = (trace_flags & DBIc_TRACE_LEVEL_MASK);
     int is_DESTROY;
@@ -3212,20 +3198,6 @@ XS(XS_DBI_dispatch)
     SV          *imp_msv   = Nullsv;
     SV          *qsv       = Nullsv; /* quick result from a shortcut method   */
 
-
-#ifdef BROKEN_DUP_ANY_PTR
-    if (ima->my_perl != my_perl) {
-        /* we couldn't dup the ima struct at clone time, so do it now */
-        dbi_ima_t *nima;
-        Newx(nima, 1, dbi_ima_t);
-        *nima = *ima; /* structure copy */
-        CvXSUBANY(cv).any_ptr = nima;
-        nima->stash = NULL;
-        nima->gv    = NULL;
-        nima->my_perl = my_perl;
-        ima = nima;
-    }
-#endif
 
     ima_flags  = ima->flags;
     meth_type = ima->meth_type;
@@ -3411,7 +3383,7 @@ XS(XS_DBI_dispatch)
                 keep_error = TRUE;
             if (ima_flags & IMA_CLEAR_STMT) {
                 /* don't use SvOK_off: dbh's Statement may be ref to sth's */
-                (void)hv_store((HV*)SvRV(h), "Statement", 9, &PL_sv_undef, 0);
+                (void)hv_stores((HV*)SvRV(h), "Statement", &PL_sv_undef);
             }
             if (ima_flags & IMA_CLEAR_CACHED_KIDS)
                 clear_cached_kids(aTHX_ h, imp_xxh, meth_name, trace_flags);
@@ -3419,19 +3391,17 @@ XS(XS_DBI_dispatch)
         }
 
         if (ima_flags & IMA_HAS_USAGE) {
-            const char *err = NULL;
-            char msg[200];
+            SV *usage_err = Nullsv;
 
             if (ima->minargs && (items < ima->minargs
                                 || (ima->maxargs>0 && items > ima->maxargs))) {
-                sprintf(msg,
+                usage_err = sv_2mortal(newSVpvf(
                     "DBI %s: invalid number of arguments: got handle + %ld, expected handle + between %d and %d\n",
-                    meth_name, (long)items-1, (int)ima->minargs-1, (int)ima->maxargs-1);
-                err = msg;
+                    meth_name, (long)items-1, (int)ima->minargs-1, (int)ima->maxargs-1));
             }
             /* arg type checking could be added here later */
-            if (err) {
-                croak("%sUsage: %s->%s(%s)", err, "$h", meth_name,
+            if (usage_err) {
+                croak("%sUsage: %s->%s(%s)", SvPV_nolen(usage_err), "$h", meth_name,
                     (ima->usage_msg) ? ima->usage_msg : "...?");
             }
         }
@@ -3447,11 +3417,11 @@ XS(XS_DBI_dispatch)
     ) {
         for(i=1; i < items; ++i) {
             if (SvTAINTED(ST(i))) {
-                char buf[100];
-                sprintf(buf,"parameter %d of %s->%s method call",
-                        i, SvPV_nolen(h), meth_name);
+                SV *taint_msg = sv_2mortal(newSVpvf(
+                    "parameter %d of %s->%s method call",
+                    i, SvPV_nolen(h), meth_name));
                 PL_tainted = 1; /* needed for TAINT_PROPER to work      */
-                TAINT_PROPER(buf);      /* die's */
+                TAINT_PROPER(SvPV_nolen(taint_msg));      /* die's */
             }
         }
     }
@@ -3460,7 +3430,7 @@ XS(XS_DBI_dispatch)
     if (is_DESTROY) {
 
         /* force destruction of any outstanding children */
-        if ((tmp_svp = hv_fetch((HV*)SvRV(h), "ChildHandles", 12, FALSE)) && SvROK(*tmp_svp)) {
+        if ((tmp_svp = hv_fetchs((HV*)SvRV(h), "ChildHandles", FALSE)) && SvROK(*tmp_svp)) {
             AV *av = (AV*)SvRV(*tmp_svp);
             I32 kidslots;
             PerlIO *logfp = DBILOGFP;
@@ -3552,7 +3522,7 @@ XS(XS_DBI_dispatch)
     }
 
     if (DBIc_has(imp_xxh,DBIcf_Callbacks)
-        && (tmp_svp = hv_fetch((HV*)SvRV(h), "Callbacks", 9, 0))
+        && (tmp_svp = hv_fetchs((HV*)SvRV(h), "Callbacks", 0))
         && (   (hook_svp = hv_fetch((HV*)SvRV(*tmp_svp), meth_name, strlen(meth_name), 0))
               /* the "*" fallback callback only applies to non-nested calls
                * and also doesn't apply to the 'set_err' or DESTROY methods.
@@ -3562,7 +3532,7 @@ XS(XS_DBI_dispatch)
                */
           || (!is_nested_call && !PL_dirty && meth_type != methtype_set_err &&
                meth_type != methtype_DESTROY &&
-               (hook_svp = hv_fetch((HV*)SvRV(*tmp_svp), "*", 1, 0))
+               (hook_svp = hv_fetchs((HV*)SvRV(*tmp_svp), "*", 0))
              )
         )
         && SvROK(*hook_svp)
@@ -3598,15 +3568,13 @@ XS(XS_DBI_dispatch)
             PUSHs( ST(i) );
         }
         PUTBACK;
-        outitems = call_sv(code, G_ARRAY); /* call the callback code */
+        outitems = call_sv(code, G_LIST); /* call the callback code */
         MSPAGAIN;
 
         /* The callback code can undef $_ to indicate to skip dispatch */
         skip_dispatch = !SvOK(DEFSV);
-        /* put $_ back now, but with an incremented ref count to compensate
-         * for the ref count decrement that will happen when we exit the scope.
-         */
-        DEFSV_set(SvREFCNT_inc(orig_defsv));
+        /* put $_ back now */
+        DEFSV_set(orig_defsv);
 
         if (trace_level)
             PerlIO_printf(DBILOGFP, "%c   }} %s callback %s returned%s\n",
@@ -3717,7 +3685,7 @@ XS(XS_DBI_dispatch)
             imp_msv = (SV*)gv_fetchmethod_autoload(DBIc_IMP_STASH(imp_xxh), "func", FALSE);
             if (imp_msv) {
                 /* driver does have func method so undo the earlier 'func' stack changes */
-                PUSHs(sv_2mortal(newSVpv(meth_name,0)));
+                mPUSHs(newSVpv(meth_name, 0));
                 PUTBACK;
                 ++items;
                 meth_name = "func";
@@ -3865,7 +3833,7 @@ XS(XS_DBI_dispatch)
             PerlIO_printf(logfp,"%s)", (items > 3) ? ", ..." : "");
         }
 
-        if (gimme & G_ARRAY)
+        if (gimme & G_LIST)
              PerlIO_printf(logfp,"= (");
         else PerlIO_printf(logfp,"=");
         for(i=0; i < outitems; ++i) {
@@ -3892,7 +3860,7 @@ XS(XS_DBI_dispatch)
                     PerlIO_printf(logfp, "%ldkeys", (long)HvKEYS(SvRV(s)));
             }
         }
-        if (gimme & G_ARRAY) {
+        if (gimme & G_LIST) {
             PerlIO_printf(logfp," ) [%d items]", outitems);
         }
         if (is_fetch && row_count) {
@@ -3923,7 +3891,7 @@ XS(XS_DBI_dispatch)
                 /* and may mess up the error handling below for the commit/rollback     */
                 PUSHMARK(SP);
                 XPUSHs(h);
-                XPUSHs(sv_2mortal(newSVpv("AutoCommit",0)));
+                mXPUSHs(newSVpvs("AutoCommit"));
                 XPUSHs(&PL_sv_yes);
                 PUTBACK;
                 call_method("STORE", G_VOID);
@@ -3998,18 +3966,15 @@ XS(XS_DBI_dispatch)
         SV **statement_svp = NULL;
         const int is_warning = (!SvTRUE(err_sv) && strlen(SvPV_nolen(err_sv))==1);
         const char *err_meth_name = meth_name;
-        char intro[200];
 
         if (meth_type == methtype_set_err) {
-            SV **sem_svp = hv_fetch((HV*)SvRV(h), "dbi_set_err_method", 18, GV_ADDWARN);
+            SV **sem_svp = hv_fetchs((HV*)SvRV(h), "dbi_set_err_method", GV_ADDWARN);
             if (SvOK(*sem_svp))
                 err_meth_name = SvPV_nolen(*sem_svp);
         }
 
-        /* XXX change to vsprintf into sv directly */
-        sprintf(intro,"%s %s %s: ", HvNAME(DBIc_IMP_STASH(imp_xxh)), err_meth_name,
-            SvTRUE(err_sv) ? "failed" : is_warning ? "warning" : "information");
-        msg = sv_2mortal(newSVpv(intro,0));
+        msg = sv_2mortal(newSVpvf("%s %s %s: ", HvNAME(DBIc_IMP_STASH(imp_xxh)), err_meth_name,
+            SvTRUE(err_sv) ? "failed" : is_warning ? "warning" : "information"));
         if (SvOK(DBIc_ERRSTR(imp_xxh)))
             sv_catsv(msg, DBIc_ERRSTR(imp_xxh));
         else
@@ -4019,7 +3984,7 @@ XS(XS_DBI_dispatch)
         if (    DBIc_has(imp_xxh, DBIcf_ShowErrorStatement)
             && !is_unrelated_to_Statement
             && (DBIc_TYPE(imp_xxh) == DBIt_ST || ima_flags & IMA_SHOW_ERR_STMT)
-            && (statement_svp = hv_fetch((HV*)SvRV(h), "Statement", 9, 0))
+            && (statement_svp = hv_fetchs((HV*)SvRV(h), "Statement", 0))
             &&  statement_svp && SvOK(*statement_svp)
         ) {
             SV **svp = 0;
@@ -4029,7 +3994,7 @@ XS(XS_DBI_dispatch)
             /* fetch from tied outer handle to trigger FETCH magic  */
             /* could add DBIcf_ShowErrorParams (default to on?)         */
             if (!(ima_flags & IMA_HIDE_ERR_PARAMVALUES)) {
-                svp = hv_fetch((HV*)DBIc_MY_H(imp_xxh),"ParamValues",11,FALSE);
+                svp = hv_fetchs((HV*)DBIc_MY_H(imp_xxh),"ParamValues",FALSE);
                 if (svp && SvMAGICAL(*svp))
                     mg_get(*svp); /* XXX may recurse, may croak. could use eval */
             }
@@ -4054,7 +4019,7 @@ XS(XS_DBI_dispatch)
         hook_svp = NULL;
         if (   (SvTRUE(err_sv) || (is_warning && DBIc_has(imp_xxh, DBIcf_RaiseWarn)))
             &&  DBIc_has(imp_xxh, DBIcf_HandleError)
-            && (hook_svp = hv_fetch((HV*)SvRV(h),"HandleError",11,0))
+            && (hook_svp = hv_fetchs((HV*)SvRV(h),"HandleError",0))
             &&  hook_svp && SvOK(*hook_svp)
         ) {
             dSP;
@@ -4080,7 +4045,7 @@ XS(XS_DBI_dispatch)
                 );
             PUSHMARK(SP);
             XPUSHs(msg);
-            XPUSHs(sv_2mortal(newRV_inc((SV*)DBIc_MY_H(imp_xxh))));
+            mXPUSHs(newRV_inc((SV*)DBIc_MY_H(imp_xxh)));
             XPUSHs( result );
             PUTBACK;
             items = call_sv(*hook_svp, G_SCALAR);
@@ -4188,6 +4153,7 @@ preparse(SV *dbh, const char *statement, IV ps_return, IV ps_accept, void *foo)
         we add support for odbc escape sequences.
 */
     int idx = 1;
+    STRLEN sln;
 
     char in_quote = '\0';
     char in_comment = '\0';
@@ -4204,7 +4170,21 @@ preparse(SV *dbh, const char *statement, IV ps_return, IV ps_accept, void *foo)
     }
 
     /* XXX this allocation strategy won't work when we get to more advanced stuff */
-    new_stmt_sv = newSV(strlen(statement) * 3);
+    /* The 7 is for length increase from '?' (length 1) to :p99999 (length 7)
+     * which imposes a limit of 99999 '?' placeholders POSIX style. Actual counts
+     * are a bit higher:
+     * using factor 5: :p1 .. :p1107
+     * using factor 6: :p1 .. :p11106
+     * using factor 7: :p1 .. :p111105
+     * and that count is insane already */
+    sln = strlen(statement);
+    if (sln > 306783375) { /* x * 7 + 16 would overflow maxint on 32bit ints */
+        char buf[99];
+        sprintf(buf, "preparse statement length exceeds maximum length (306783375).");
+        set_err_char(dbh, imp_xxh, "1", 1, buf, 0, "preparse");
+        return &PL_sv_undef;
+    }
+    new_stmt_sv = newSV(sln * 7 + 16);
     sv_setpv(new_stmt_sv,"");
     src  = statement;
     dest = SvPVX(new_stmt_sv);
@@ -4233,7 +4213,13 @@ preparse(SV *dbh, const char *statement, IV ps_return, IV ps_accept, void *foo)
                 }
                 if (in_comment == '/')
                     src++;
-                src += (*src != '\n' || *(dest-1)=='\n') ? 1 : 0;
+                /* Only inspect the previously-emitted byte if one exists;
+                   when an initial line comment is deleted, dest is still at
+                   the start of the output buffer and *(dest-1) would read
+                   one byte before it (OOB read). */
+                src += (*src != '\n'
+                        || (dest > SvPVX(new_stmt_sv) && *(dest-1)=='\n'))
+                       ? 1 : 0;
                 in_comment = '\0';
                 rt_comment = '\0';
              }
@@ -4343,9 +4329,9 @@ preparse(SV *dbh, const char *statement, IV ps_return, IV ps_accept, void *foo)
             continue;
         }
 
-       if (    !(*src==':' && (PS_accept(DBIpp_ph_cn) || PS_accept(DBIpp_ph_cs)))
-           &&  !(*src=='?' &&  PS_accept(DBIpp_ph_qm))
-       ){
+        if (    !(*src==':' && (PS_accept(DBIpp_ph_cn) || PS_accept(DBIpp_ph_cs)))
+            &&  !(*src=='?' &&  PS_accept(DBIpp_ph_qm))
+        ){
             if (*src == '\'' || *src == '"')
                 in_quote = *src;
             *dest++ = *src++;
@@ -4364,37 +4350,51 @@ preparse(SV *dbh, const char *statement, IV ps_return, IV ps_accept, void *foo)
             if (PS_return(DBIpp_ph_qm))
                 ;
             else if (PS_return(DBIpp_ph_cn)) { /* '?' -> ':p1' (etc) */
+                if (idx >= 99999) {
+                    char buf[99];
+                    sprintf(buf, "preparse found more than 99999 '?' placeholders. Limit exceeded.");
+                    set_err_char(dbh, imp_xxh, "1", 1, buf, 0, "preparse");
+                    return &PL_sv_undef;
+                }
                 sprintf(start,":p%d", idx++);
                 dest = start+strlen(start);
             }
             else if (PS_return(DBIpp_ph_sp)) { /* '?' -> '%s' */
-                   *start  = '%';
-                   *dest++ = 's';
+                *start  = '%';
+                *dest++ = 's';
             }
         }
         else if (isDIGIT(*src)) {   /* :1 */
             const int pln = atoi(src);
+
+            if (strspn(src, "0123456789") > 5 || pln > 99999 || pln <= 0) {
+                char buf[99];
+                sprintf(buf, "preparse found :p%d which is outside the allowed range.", pln);
+                set_err_char(dbh, imp_xxh, "1", 1, buf, 0, "preparse");
+                return &PL_sv_undef;
+            }
+
             style = ":1";
 
-            if (PS_return(DBIpp_ph_cn)) { /* ':1'->':p1'  */
-                   idx = pln;
-                   *dest++ = 'p';
-                   while(isDIGIT(*src))
-                       *dest++ = *src++;
+            if (PS_return(DBIpp_ph_cn)) { /* ':1'-> ':p1'  */
+                idx = pln;
+                *dest++ = 'p';
+                while(isDIGIT(*src))
+                    *dest++ = *src++;
             }
             else if (PS_return(DBIpp_ph_qm) /* ':1' -> '?'  */
                  ||  PS_return(DBIpp_ph_sp) /* ':1' -> '%s' */
             ) {
-                   PS_return(DBIpp_ph_qm) ? sprintf(start,"?") : sprintf(start,"%%s");
-                   dest = start + strlen(start);
-                   if (pln != idx) {
-                        char buf[99];
-                        sprintf(buf, "preparse found placeholder :%d out of sequence, expected :%d", pln, idx);
-                        set_err_char(dbh, imp_xxh, "1", 1, buf, 0, "preparse");
-                        return &PL_sv_undef;
-                   }
-                   while(isDIGIT(*src)) src++;
-                   idx++;
+                PS_return(DBIpp_ph_qm) ? sprintf(start,"?") : sprintf(start,"%%s");
+                dest = start + strlen(start);
+                if (pln != idx) {
+                    char buf[99];
+                    sprintf(buf, "preparse found placeholder :%d out of sequence, expected :%d", pln, idx);
+                    set_err_char(dbh, imp_xxh, "1", 1, buf, 0, "preparse");
+                    return &PL_sv_undef;
+                }
+                while(isDIGIT(*src)) src++;
+                idx++;
             }
         }
         else if (isALNUM(*src))         /* :name */
@@ -4474,7 +4474,7 @@ BOOT:
     dbi_bootinit(NULL);
     /* make this sub into a fake XS so it can bee seen by DBD::* modules;
      * never actually call it as an XS sub, or it will crash and burn! */
-    (void) newXS("DBI::_dbi_state_lval", (XSUBADDR_t)_dbi_state_lval, __FILE__);
+    (void) newXS("DBI::_dbi_state_lval", (XSUBADDR_t)(void (*) (void))_dbi_state_lval, __FILE__);
 
 
 I32
@@ -4603,7 +4603,7 @@ _new_handle(class, parent, attr_ref, imp_datasv, imp_class)
         PERL_UNUSED_VAR(cv);
     }
 
-    (void)hv_store((HV*)SvRV(attr_ref), "ImplementorClass", 16, SvREFCNT_inc(imp_class), 0);
+    (void)hv_stores((HV*)SvRV(attr_ref), "ImplementorClass", SvREFCNT_inc(imp_class));
 
     /* make attr into inner handle by blessing it into class */
     sv_bless(attr_ref, class_stash);
@@ -4621,7 +4621,7 @@ _new_handle(class, parent, attr_ref, imp_datasv, imp_class)
     sv_2mortal(outer_ref);
     EXTEND(SP, 2);
     PUSHs(outer_ref);
-    if (GIMME != G_SCALAR) {
+    if (GIMME_V != G_SCALAR) {
         PUSHs(attr_ref);
     }
 
@@ -4658,7 +4658,7 @@ _handles(sv)
     (void)cv;
     EXTEND(SP, 2);
     PUSHs(oh);  /* returns outer handle then inner */
-    if (GIMME != G_SCALAR) {
+    if (GIMME_V != G_SCALAR) {
         PUSHs(ih);
     }
 
@@ -4709,7 +4709,7 @@ _install_method(dbi_class, meth_name, file, attribs=Nullsv)
     {
     dMY_CXT;
     /* install another method name/interface for the DBI dispatcher     */
-    SV *trace_msg = (DBIS_TRACE_LEVEL >= 10) ? sv_2mortal(newSVpv("",0)) : Nullsv;
+    SV *trace_msg = (DBIS_TRACE_LEVEL >= 10) ? sv_2mortal(newSVpvs("")) : Nullsv;
     CV *cv;
     SV **svp;
     dbi_ima_t *ima;
@@ -4765,11 +4765,7 @@ _install_method(dbi_class, meth_name, file, attribs=Nullsv)
      * pointer to the mg, but not the SV) */
     mg = sv_magicext((SV*)cv, NULL, DBI_MAGIC, &dbi_ima_vtbl,
                         (char *)cv, 0);
-#ifdef BROKEN_DUP_ANY_PTR
-    ima->my_perl = my_perl; /* who owns this struct */
-#else
     mg->mg_flags |= MGf_DUP;
-#endif
     ST(0) = &PL_sv_yes;
     }
 
@@ -5022,7 +5018,7 @@ FETCH(sv)
                 meth, meth, HvNAME(imp_stash));
         }
         PUSHMARK(mark);  /* reset mark (implies one arg as we were called with one arg?) */
-        call_sv((SV*)GvCV(imp_gv), GIMME);
+        call_sv((SV*)GvCV(imp_gv), GIMME_V);
         SPAGAIN;
 #ifdef DBI_save_hv_fetch_ent
         PL_hv_fetch_ent_mh = save_mh;
@@ -5124,7 +5120,7 @@ take_imp_data(h)
      * destroyed they may need to interact with the 'zombie' parent dbh.
      * So we do our best to neautralize them (finish & rebless)
      */
-    if ((tmp_svp = hv_fetch((HV*)SvRV(h), "ChildHandles", 12, FALSE)) && SvROK(*tmp_svp)) {
+    if ((tmp_svp = hv_fetchs((HV*)SvRV(h), "ChildHandles", FALSE)) && SvROK(*tmp_svp)) {
         AV *av = (AV*)SvRV(*tmp_svp);
         HV *zombie_stash = gv_stashpv("DBI::zombie", GV_ADDWARN);
         I32 kidslots;
@@ -5208,6 +5204,9 @@ _set_fbav(sth, src_rv)
     src_av = (AV*)SvRV(src_rv);
     src_fields = AvFILL(src_av)+1;
     if (src_fields != dst_fields) {
+        if ( dst_fields == 0 )
+            croak("_set_fbav(%s): array has %d elements, but the statement handle row buffer has 0",
+                    neatsvpv(src_rv,0), src_fields);
         warn("_set_fbav(%s): array has %d elements, the statement handle row buffer has %d (and NUM_OF_FIELDS is %d)",
                 neatsvpv(src_rv,0), src_fields, dst_fields, DBIc_NUM_FIELDS(imp_sth));
         SvREADONLY_off(dst_av);
@@ -5314,7 +5313,7 @@ fetchrow_hashref(sth, keyattrib=Nullch)
     if (!keyattrib || !*keyattrib) {
         SV *kn = DBIc_FetchHashKeyName(imp_sth);
         if (kn && SvOK(kn))
-            keyattrib = SvPVX(kn);
+            keyattrib = SvPV_nolen(kn); /* Also force stringification */
         else
             keyattrib = "NAME";
     }
@@ -5352,9 +5351,6 @@ fetchrow_hashref(sth, keyattrib=Nullch)
     }
     else {
         RETVAL = &PL_sv_undef;
-#if (PERL_VERSION < 4) || ((PERL_VERSION == 4) && (PERL_SUBVERSION <= 4))
-        RETVAL = newSV(0); /* mutable undef for 5.004_04 */
-#endif
     }
     SvREFCNT_dec(ka_rv);        /* since we created it          */
     OUTPUT:
@@ -5375,7 +5371,7 @@ fetch(sth)
     PUSHMARK(sp);
     XPUSHs(sth);
     PUTBACK;
-    num_fields = call_method("fetchrow", G_ARRAY);      /* XXX change the name later */
+    num_fields = call_method("fetchrow", G_LIST);      /* XXX change the name later */
     SPAGAIN;
     if (num_fields == 0) {
         ST(0) = &PL_sv_undef;
@@ -5571,14 +5567,13 @@ set_err(h, err, errstr=&PL_sv_no, state=&PL_sv_undef, method=&PL_sv_undef, resul
     }
     else {
         /* store provided method name so handler code can find it */
-        sem_svp = hv_fetch((HV*)SvRV(h), "dbi_set_err_method", 18, 1);
+        sem_svp = hv_fetchs((HV*)SvRV(h), "dbi_set_err_method", 1);
         if (SvOK(method)) {
             sv_setpv(*sem_svp, SvPV_nolen(method));
         }
         else
             (void)SvOK_off(*sem_svp);
-        EXTEND(SP, 1);
-        PUSHs( result ? result : &PL_sv_undef );
+        XPUSHs( result ? result : &PL_sv_undef );
     }
     /* We don't check RaiseError and call die here because that must be */
     /* done by returning through dispatch and letting the DBI handle it */
