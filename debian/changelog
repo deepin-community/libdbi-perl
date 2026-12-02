@@ -1,8 +1,173 @@
-libdbi-perl (1.643-deepin1) unstable; urgency=medium
+libdbi-perl (1.656-1~deb13u1) trixie; urgency=medium
 
-  * Rebuild
+  * Team upload.
+  * Rebuild for trixie
 
- -- Deepin Packages Builder <packages@deepin.org>  Mon, 14 Nov 2022 17:44:33 +0800
+ -- Salvatore Bonaccorso <carnil@debian.org>  Mon, 09 Nov 2026 20:37:27 +0100
+
+libdbi-perl (1.656-1) unstable; urgency=medium
+
+  * Import upstream version 1.656.
+    + Prevent dbi_profile crash (CVE-2026-108518) (Henrik Teichmann)
+    + Fix lock file not removed when DBD::DBM check for bad serializer class
+      fails. (CVE-2026-111879)
+    Closes: #1151666
+
+ -- gregor herrmann <gregoa@debian.org>  Fri, 23 Oct 2026 01:54:00 +0200
+
+libdbi-perl (1.655-1) unstable; urgency=medium
+
+  * Import upstream version 1.655.
+
+ -- gregor herrmann <gregoa@debian.org>  Mon, 05 Oct 2026 21:25:57 +0200
+
+libdbi-perl (1.654-1) unstable; urgency=medium
+
+  * Import upstream version 1.654.
+    - Fix DBI::sql_type_cast on IV/NV (CVE-2026-88815)
+    - Fix FetchHashKeyName   on IV/NV (CVE-2026-88816)
+    Closes: #1149042
+
+ -- gregor herrmann <gregoa@debian.org>  Sun, 27 Sep 2026 17:43:29 +0200
+
+libdbi-perl (1.653-1) unstable; urgency=medium
+
+  * Import upstream version 1.653.
+    - Fix arbitrary module and file loading via dbm_type/dbm_mldbm
+      (CVE-2026-78030)
+    - Tighten symlink outside of f_dir (CVE-2026-15392) check
+  * Drop 0001-Fix-test-for-32bit-perl-report-in-PR-189.patch which was
+    taken from upstream Git.
+
+ -- gregor herrmann <gregoa@debian.org>  Sat, 12 Sep 2026 02:24:04 +0200
+
+libdbi-perl (1.652-2~deb13u1) trixie-security; urgency=high
+
+  * Team upload.
+  * Rebuild for trixie-security
+  * Revert "Remove «Priority: optional», which is the current default."
+  * Revert "Remove «Rules-Requires-Root: no», which is the current default."
+  * Revert "Declare compliance with Debian Policy 4.7.4."
+  * Revert "Reformat debian/control."
+
+ -- Salvatore Bonaccorso <carnil@debian.org>  Sat, 22 Aug 2026 22:43:46 +0200
+
+libdbi-perl (1.652-2) unstable; urgency=medium
+
+  * Add patch from upstream Git to fix 32bit test failure.
+    Thanks to Adrian Bunk for the bug report. (Closes: #1144851)
+
+ -- gregor herrmann <gregoa@debian.org>  Wed, 19 Aug 2026 17:14:08 +0200
+
+libdbi-perl (1.652-1) unstable; urgency=medium
+
+  * Import upstream version 1.652.
+    + Limit statements to 292 Mb in preparse (CVE-2026-73193)
+      (Closes: #1144470)
+    + Force placeholder limit on :# and :p# too (CVE-2026-73194)
+      (Closes: #1144471)
+  * Install new SECURITY.md file.
+  * Refresh t__40profile.t__NTP.patch (offset).
+
+ -- gregor herrmann <gregoa@debian.org>  Sat, 15 Aug 2026 17:13:20 +0200
+
+libdbi-perl (1.651-1) unstable; urgency=medium
+
+  * Import upstream version 1.651.
+    - Fix inverted comparisons for strings in DBI::SQL::Nano 
+      (CVE-2026-15043)
+    - Fix DBD::File to ensure that the table is not a symlink outside of f_dir
+      (CVE-2026-15392)
+    - Fix an out-of-bounds error when a statement handle has no fields but the
+      source row is not empty (CVE-2026-60082)
+    - Add an overridable upper bound $MAX_PATH_DEPTH for DBI::ProfileData
+      (CVE-2026-60081)
+    Closes: #1142072
+
+ -- gregor herrmann <gregoa@debian.org>  Wed, 15 Jul 2026 17:29:24 +0200
+
+libdbi-perl (1.650-1) unstable; urgency=medium
+
+  * Import upstream version 1.650.
+    - Set a hard limit of 99999 on '?' placeholders
+      (CVE-2026-14739)
+    - Fix out-of-bounds read in preparse of SQL that starts with a comment
+      (CVE-2026-14740)
+    - Fix code injection via Profile DSN attribute or DBI_PROFILE variable
+      (CVE-2026-14380)
+    Closes: #1141667
+  * Install new upstream document.
+
+ -- gregor herrmann <gregoa@debian.org>  Wed, 08 Jul 2026 18:31:30 +0200
+
+libdbi-perl (1.649-1) unstable; urgency=medium
+
+  * Import upstream version 1.649.
+
+ -- gregor herrmann <gregoa@debian.org>  Sun, 05 Jul 2026 20:48:53 +0200
+
+libdbi-perl (1.648-1) unstable; urgency=medium
+
+  * Import upstream version 1.648.
+    Fixes CVE-2026-9698 and CVE-2026-10879.
+  * Update years of upstream and packaging copyright.
+  * Declare compliance with Debian Policy 4.7.4.
+  * Remove «Rules-Requires-Root: no», which is the current default.
+  * Remove «Priority: optional», which is the current default.
+
+ -- gregor herrmann <gregoa@debian.org>  Sat, 06 Jun 2026 01:45:08 +0200
+
+libdbi-perl (1.647-1) unstable; urgency=medium
+
+  * Import upstream version 1.647.
+  * Update years of upstream and packaging copyright.
+  * Update debian/upstream/metadata.
+  * Refresh dependencies.
+
+ -- gregor herrmann <gregoa@debian.org>  Sat, 01 Feb 2025 01:02:21 +0100
+
+libdbi-perl (1.645-1) unstable; urgency=medium
+
+  * Import upstream version 1.645.
+  * Drop 0001-Fix-building-on-Fedora-40-with-GCC-14.2.1.patch
+    which was taken from upstream Git.
+  * Update upstream copyright notice.
+  * Add new file to debian/copyright.
+  * Make some dependencies versioned.
+  * Drop now unneeded test dependencies.
+
+ -- gregor herrmann <gregoa@debian.org>  Tue, 03 Sep 2024 18:30:47 +0200
+
+libdbi-perl (1.644-1) unstable; urgency=medium
+
+  * Import upstream version 1.644.
+    This release ships with the fix for CVE-2014-10401 (and CVE-2014-10402),
+    so drop the patches which have been taken from upstream Git before:
+    - t-51dbm_file.t-add-test-from-RT-99508.patch
+    - lib-DBD-File.pm-fix-CVE-2014-10401.patch
+  * Update years of upstream and packaging copyright.
+  * debian/libdbi-perl.examples: removed dropped test.pl.
+  * Drop spelling.patch, applied upstream.
+  * Declare compliance with Debian Policy 4.7.0.
+  * Drop "Breaks: libdbd-anydata-perl".
+    The package has been removed from Debian in 2013.
+  * Add patch from upstream Git repo to fix build with current gcc.
+
+ -- gregor herrmann <gregoa@debian.org>  Mon, 26 Aug 2024 18:51:14 +0200
+
+libdbi-perl (1.643-4) unstable; urgency=medium
+
+  [ Debian Janitor ]
+  * Remove 1 unused lintian overrides.
+
+  [ Jenkins ]
+  * Remove constraints unnecessary since buster
+
+  [ Debian Janitor ]
+  * Bump debhelper from old 12 to 13.
+  * Update standards version to 4.6.1, no changes needed.
+
+ -- Jelmer Vernooĳ <jelmer@debian.org>  Sat, 19 Nov 2022 21:14:12 +0000
 
 libdbi-perl (1.643-3) unstable; urgency=medium
 
@@ -14,7 +179,7 @@ libdbi-perl (1.643-3) unstable; urgency=medium
 
   [ Salvatore Bonaccorso ]
   * t/51dbm_file.t: add test from RT#99508
-  * lib/DBD/File.pm: fix CVE-2014-10401 (Closes: #972180)
+  * lib/DBD/File.pm: fix CVE-2014-10402 (Closes: #972180)
 
  -- Salvatore Bonaccorso <carnil@debian.org>  Wed, 28 Oct 2020 10:24:04 +0100
 

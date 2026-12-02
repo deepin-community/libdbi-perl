@@ -16,7 +16,7 @@ use Storable qw(dclone);
 my $using_dbd_gofer = ($ENV{DBI_AUTOPROXY}||'') =~ /^dbi:Gofer.*transport=/i;
 
 use DBI;
-use vars qw( @mldbm_types @dbm_types );
+my ( @mldbm_types, @dbm_types );
 
 BEGIN {
 
@@ -43,7 +43,7 @@ BEGIN {
 
     if (lc "@use_dbms" eq "all") {
 	# test with as many of the major DBM types as are available
-        @dbm_types = grep { eval { local $^W; require "$_.pm" } } @dbms;
+        @dbm_types = grep { eval { no warnings; require "$_.pm" } } @dbms;
     }
     elsif (@use_dbms) {
 	@dbm_types = @use_dbms;
@@ -54,7 +54,7 @@ BEGIN {
 	# It's only DBD::DBM we're trying to test here.
         # (However, if SDBM_File is not available, then use another.)
         for my $dbm (@dbms) {
-            if (eval { local $^W; require "$dbm.pm" }) {
+            if (eval { no warnings; require "$dbm.pm" }) {
                 @dbm_types = ($dbm);
                 last;
             }
@@ -104,6 +104,18 @@ my %tests_statement_results = (
 	    [ 3, '' ],
 	    [ 2, 'apples' ],
 	    [ 1, 'oranges' ],
+	],
+	"SELECT * FROM fruit WHERE dVal >= 'oranges' ORDER BY dKey", [
+	    [ 1, 'oranges' ],
+	    [ 5, 'via placeholders' ],
+	],
+	"SELECT * FROM fruit WHERE dVal <= 'oranges' ORDER BY dVal", [
+	    [ 3, '' ],
+	    [ 2, 'apples' ],
+	    [ 1, 'oranges' ],
+	],
+	"SELECT * FROM fruit WHERE dVal IS NULL", [
+	    [ 3, '' ],
 	],
 	"DELETE FROM fruit", 4,
 	$dbi_sql_nano ? () : ( "SELECT COUNT(*) FROM fruit", [ [ 0 ] ] ),
@@ -264,7 +276,74 @@ sub do_test {
     my @tables = $sth->fetchall_arrayref;
     is_deeply( \@tables, [ [] ], "No tables delivered by table_info" );
 
+    # TODO these tests should be run using the database connection parameters
+    do_update_test( $dbh, $dtype ) unless $using_dbd_gofer;
+
     $dbh->disconnect;
+
     return 1;
 }
+
+sub do_update_test {
+    my ( $dbh, $dtype ) = @_;
+
+    for my $mode ( 0 .. 2 ) {
+
+        note "dbm_updatable_key = $mode";
+        $dbh->{dbm_updatable_key} = $mode;
+
+        my $tests = [
+            "DROP TABLE IF EXISTS brassica",                      -1,
+            "CREATE TABLE brassica (dKey INT, dVal VARCHAR(10))", '0E0',
+            "INSERT INTO  brassica VALUES (1,'neep')",            1,
+            "INSERT INTO  brassica VALUES (2,'kale')",            1,
+            "UPDATE brassica SET dKey=1 WHERE dKey=2",            \$mode, # depends on mode
+            "DROP TABLE brassica",                                -1,
+        ];
+
+        my $i = 0;
+        my ( $queries, $expected ) = part { $i++ % 2 } @{$tests};
+
+        my $idx = 0;
+        for my $sql ( @{$queries} ) {
+
+            $sql =~ s/\S*brassica/${dtype}_brassica/;    # include dbm type in table name
+
+            my $sth = $dbh->prepare($sql);
+            ok( $sth, "prepare $sql" ) or diag( $dbh->errstr || 'unknown error' );
+
+            my $expect = $expected->[$idx];
+            if ( ref($expect) ) {
+
+                $sth->{PrintError} = 0;
+
+                my @warn;
+
+                local $SIG{__WARN__} = sub { push @warn, @_ };
+                my $n = $sth->execute();
+
+                if ( $mode == 2 ) {
+                    ok( !$n, 'execute failed' );
+                    like $sth->errstr, qr/^Row with PK '1' already exists/, 'expected error';
+                }
+                else {
+                    if ( $mode == 1) {
+                        like $warn[0], qr/^Row with PK '1' already exists/, 'expected warning';
+                    }
+                    is( $n, 1, 'execute' ) or diag( $sth->errstr || 'unknown error' );
+                }
+
+            }
+            else {
+                my $n = $sth->execute();
+                is( $n, $expect, 'execute' ) or diag( $sth->errstr || 'unknown error' );
+            }
+
+            $idx++;
+        }
+
+    }
+
+}
+
 1;

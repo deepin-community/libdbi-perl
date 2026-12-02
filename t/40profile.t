@@ -20,18 +20,12 @@ BEGIN {
     plan skip_all => "profiling not supported for DBI::PurePerl"
         if $DBI::PurePerl;
 
-    # tie methods (STORE/FETCH etc) get called different number of times
-    plan skip_all => "test results assume perl >= 5.8.2"
-        if $] <= 5.008001;
-
     # clock instability on xen systems is a reasonably common cause of failure
     # http://www.nntp.perl.org/group/perl.cpan.testers/2009/05/msg3828158.html
     # so we'll skip automated testing on those systems
     plan skip_all => "skipping profile tests on xen (due to clock instability)"
         if $Config{osvers} =~ /xen/ # eg 2.6.18-4-xen-amd64
         and $ENV{AUTOMATED_TESTING};
-
-    plan tests => 60;
 }
 
 $Data::Dumper::Indent = 1;
@@ -458,8 +452,67 @@ is("@$totals", "27.00 2.93 0.11 0.01 0.23 1023110000.00 1023110010.00",
    'merged time foo/bar');
 is($total_time, 2.93, 'merged nodes foo/bar time');
 
+subtest "CVE-2026-14380" => sub {
+
+    plan tests => 3;
+
+    {
+        my $marker = sprintf('dbi-test-payload-%1.6f-%u-%u-%u', $], time, $$, 1);
+        local $ENV{DBI_PROFILE} = payload_for($marker);
+        my $dbh = eval {
+            DBI->connect("dbi:Sponge:", "", "", { RaiseError => 0 })
+        };
+        ok !( -e "/tmp/$marker" ), "ENV DBI_PROFILE payload";
+        unlink "/tmp/$marker" if -e "/tmp/$marker";
+    }
+
+    {
+        my $marker = sprintf('dbi-test-payload-%1.6f-%u-%u-%u', $], time, $$, 2);
+        my $dbh = DBI->connect("dbi:Sponge:", "", "", { RaiseError => 0 });
+        eval {
+            $dbh->{Profile} = payload_for($marker);
+        };
+        ok !( -e "/tmp/$marker" ), "Set Profile payload";
+        unlink "/tmp/$marker" if -e "/tmp/$marker";
+    }
+
+    {
+        my $marker = sprintf('dbi-test-payload-%1.6f-%u-%u-%u', $], time, $$, 3);
+        my $payload = payload_for($marker);
+        my $dsn = "dbi:Sponge(Profile=>$payload):";
+        my $dbh = eval {
+            DBI->connect($dsn, "", "", { RaiseError => 0 })
+        };
+        ok !( -e "/tmp/$marker" ), "DSN payload";
+        unlink "/tmp/$marker" if -e "/tmp/$marker";
+    }
+
+};
+
+# The DESTROY of a database handle must be profiled when the Path has {attr} elements.
+# While the outer handle is being destroyed DBIc_MY_H() holds the raw inner HV; dbi_profile() used to
+# call SvRV() on the (raw HV) result of dbih_inner() and so used the hash's bucket array as an HV.
+{
+    my $prof = DBI::Profile->new(Path => [ '{Username}', '!MethodName' ]);
+    my $dbh = DBI->connect("dbi:ExampleP:", 'usrnam', '', { RaiseError => 1, Profile => $prof });
+    $dbh->ping;
+    undef $dbh; # DESTROY of the database handle
+    my $node = $prof->{Data}{usrnam};
+    ok $node && $node->{DESTROY}, 'DESTROY of a database handle is profiled with a {Username} path element';
+    is $node && $node->{DESTROY} ? $node->{DESTROY}[0] : undef, 1, 'exactly one DESTROY call profiled';
+    $prof->{Data} = undef; # no report at exit
+}
+
+done_testing;
+
 exit 0;
 
+sub payload_for {
+    my ($marker) = @_;
+    # Single-quoted q{...} so \x2f is literal backslash-x-2-f for split;
+    # the inner qq(...) re-interprets \x2f = / at eval-time.
+    return qq{2/system(qq(touch \\x2ftmp\\x2f$marker))};
+}
 
 sub sanitize_tree {
     my $data = shift;

@@ -3,27 +3,22 @@
 # check that the inner-method lookup cache works
 # (or rather, check that it doesn't cache things when it shouldn't)
 
-BEGIN { eval "use threads;" }	# Must be first
-my $use_threads_err = $@;
+my $use_threads_err;
+BEGIN { eval "use threads;"; $use_threads_err = $@; }	# Must be first
 use Config qw(%Config);
-# With this test code and threads, 5.8.1 has issues with freeing freed
-# scalars, while 5.8.9 doesn't; I don't know about in-between - DAPM
 my $has_threads = $Config{useithreads};
 die $use_threads_err if $has_threads && $use_threads_err;
 
+use Test::More;
 
 use strict;
 
 $|=1;
 $^W=1;
 
+$has_threads or diag("No threads available in this perl");
 
-
-use Test::More tests => 49;
-
-BEGIN {
-    use_ok( 'DBI' );
-}
+use_ok( 'DBI' );
 
 sub new_handle {
     my $dbh = DBI->connect("dbi:Sponge:foo","","", {
@@ -57,7 +52,7 @@ sub Foo::local2 { [ "local2" ] };
 my $fetch_hook;
 {
     package Bar;
-    @Bar::ISA = qw(DBD::_::st);
+    our @ISA = qw(DBD::_::st);
     sub fetch { &$fetch_hook };
 }
 
@@ -122,36 +117,32 @@ sub run_tests {
 run_tests("plain", new_handle());
 
 
-SKIP: {
-    skip "no threads / perl < 5.8.9", 12 unless $has_threads;
+if ($has_threads) {
     # only enable this when handles are allowed to be shared across threads
     #{
     #    my @h = new_handle();
     #    threads->new(sub { run_tests("threads", @h) })->join; 
     #}
     threads->new(sub { run_tests("threads-h", new_handle()) })->join; 
-};
 
-# using weaken attaches magic to the CV; see whether this interferes
-# with the cache magic
+    # using weaken attaches magic to the CV; see whether this interferes
+    # with the cache magic
+}
 
 use Scalar::Util qw(weaken);
 my $fetch_ref = \&DBI::st::fetch;
 weaken $fetch_ref;
 run_tests("magic", new_handle());
 
-SKIP: {
-    skip "no threads / perl < 5.8.9", 12 unless $has_threads;
-
-    skip "weaken itself is buggy on 5.8.1 (magic killbackrefs panic "
-        ."triggered by threads, fixed in 5.8.2)"
-    , 12 unless $] > 5.008001;
+if ($has_threads) {
     # only enable this when handles are allowed to be shared across threads
     #{
     #    my @h = new_handle();
     #    threads->new(sub { run_tests("threads", @h) })->join; 
     #}
     threads->new(sub { run_tests("magic threads-h", new_handle()) })->join; 
-};
+}
+
+done_testing;
 
 1;

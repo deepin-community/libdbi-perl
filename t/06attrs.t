@@ -101,7 +101,7 @@ like($dbh->errstr,  qr/^Unknown field names: foo\b/, '... checking $dbh->errstr'
 is($dbh->state, 'S1000', '... checking $dbh->state');
 
 ok($dbh->{Executed}, '... checking Executed attribute for dbh');    # even though it failed
-$dbh->{Executed} = 0;       	                            # reset(able)
+$dbh->{Executed} = 0;			                            # reset(able)
 cmp_ok($dbh->{Executed}, '==', 0, '... checking Executed attribute for dbh (after reset)');
 
 cmp_ok($dbh->{ErrCount}, '==', 1, '... checking ErrCount attribute for dbh (after error was generated)');
@@ -326,6 +326,17 @@ sub check_inherited {
 
 check_inherited($drh, "ReadOnly", 1, 0);
 
+}
+
+{   # CVE-2026-88816
+    my $h = DBI->connect("dbi:ExampleP:", "", "", { RaiseError => 0, PrintError => 0 });
+    $dbh->{FetchHashKeyName} = 42;
+    my $s = $dbh->prepare("select mode,size,name from .");
+    $s->execute;
+    my @err;
+    local $SIG{__DIE__} = sub { push @err => @_ };
+    eval { $s->fetchrow_hashref; };
+    like($err[0], qr{Can't use (?:attribute '42'|an undefined)}, "Invalid HashKeyName");
 }
 
 done_testing();
